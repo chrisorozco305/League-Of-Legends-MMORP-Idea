@@ -47,6 +47,16 @@ public class MobaCamera : MonoBehaviour
     float currentDistance;
     bool locked = true;
 
+    public void VillageView()
+    {
+        pitch = 47;
+        distance = currentDistance = 17;
+        minDistance = 7;
+        maxDistance = 27;
+        bounds = new Rect(-24,-18,55,36);
+        SnapToTarget();
+    }
+
     void Awake()
     {
         currentDistance = distance;

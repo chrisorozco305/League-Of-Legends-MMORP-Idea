@@ -3,7 +3,7 @@ using UnityEngine.AI;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// Ranged auto-attack for a gun champion.
+/// Ranged auto-attack and spell animation coordination.
 ///   A            - TOGGLE the attack range ring (red = attack mode armed)
 ///   Left click   - while armed: attack nearest enemy, then dismiss the ring
 ///   Right click  - cancel / move order, dismisses the ring
@@ -68,10 +68,15 @@ public class ChampionCombat : MonoBehaviour
     bool armed;          // A has been toggled on
 
     public float AttackRange => attackRange;
-    public float Damage => damage;
+    WizardKit kit;
+    float spellUntil;
+    public float Damage => damage * (kit ? kit.Power : 1f);
+    public int TargetMask => enemyMask.value;
     public float AttacksPerSecond => attacksPerSecond;
     public Transform Target => target;
     public bool IsArmed => armed;
+    int armedClickFrame = -1;
+    public bool UsedArmedClick => armedClickFrame == Time.frameCount;
 
     /// <summary>
     /// Raised the moment a shot leaves the muzzle. ChampionAnimator listens so
@@ -94,11 +99,26 @@ public class ChampionCombat : MonoBehaviour
         indicator = FindFirstObjectByType<ClickIndicator>();
         controller = GetComponent<ChampionController>();
         if (!cam) cam = Camera.main;
+        if (burnDuration > 0f)
+        {
+            if (!TryGetComponent(out kit)) kit = gameObject.AddComponent<WizardKit>();
+        }
+    }
+
+    public void BeginSpell(Vector3 direction, int slot)
+    {
+        if (shotPending) ReleaseProjectile();
+        if (armed) SetArmed(false);
+        if (agent.isOnNavMesh) agent.ResetPath();
+        if (direction.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(direction);
+        spellUntil = Time.time + 0.45f;
+        GetComponent<ChampionAnimator>()?.Gesture(slot);
     }
 
     void Update()
     {
         cooldown -= Time.deltaTime;
+        if (WizardKit.InputBlocked || Time.time < spellUntil) return;
 
         TickPendingShot();
         HandleToggle();
@@ -153,6 +173,7 @@ public class ChampionCombat : MonoBehaviour
         if (!armed || Mouse.current == null) return;
 
         if (!Mouse.current.leftButton.wasPressedThisFrame) return;
+        armedClickFrame = Time.frameCount;
 
         // marker always lands where the cursor actually is, not on the
         // target's position - ground point under an enemy is a close enough
@@ -331,7 +352,7 @@ public class ChampionCombat : MonoBehaviour
 
         Sfx.PlayAt(castSound, origin, castVolume);
 
-        Projectile.Spawn(origin, pendingTarget, projectileSpeed, damage, projectileColor,
+        Projectile.Spawn(origin, pendingTarget, projectileSpeed, Damage, projectileColor,
                          visualPrefab: projectileVisual,
                          burnDuration: burnDuration,
                          burnDamage: burnDamage,

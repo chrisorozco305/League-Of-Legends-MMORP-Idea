@@ -56,11 +56,13 @@ public class HealthBarManager : MonoBehaviour
             // still an ally - tagging off it would turn their bar red the
             // moment you switched away.
             bool isChampion = h.GetComponent<ChampionController>() != null;
+            var resident = h.GetComponent<VillageResident>();
+            if (resident && !resident.Hostile && h.Current == h.Max) continue;
 
             UnitHealthBar.Attach(
                 h,
                 isChampion ? HudStyle.HealthAlly : HudStyle.HealthFoe,
-                isChampion ? championHeight : enemyHeight,
+                isChampion ? championHeight : resident ? resident.Height : enemyHeight,
                 barWidth,
                 barHeight,
                 hpPerSegment);

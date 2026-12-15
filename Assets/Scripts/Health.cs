@@ -18,6 +18,13 @@ public class Health : MonoBehaviour
 
     public float Max => maxHealth;
     public float Current { get; private set; }
+    public float WardUntil { get; set; }
+
+    public void SetMax(float max)
+    {
+        maxHealth = Mathf.Max(1f, max);
+        Current = maxHealth;
+    }
 
     /// <summary>
     /// False the instant health hits zero, not when the object is finally
@@ -35,6 +42,7 @@ public class Health : MonoBehaviour
     {
         if (!IsAlive) return;
 
+        if (Time.time < WardUntil) amount *= 0.5f;
         Current = Mathf.Max(0f, Current - amount);
         OnDamaged?.Invoke(this);
 
@@ -49,6 +57,15 @@ public class Health : MonoBehaviour
         // fired before anything is torn down - listeners start their death
         // animation here, and they need the object intact to do it
         OnDeath?.Invoke(this);
+
+        if (TryGetComponent<WizardKit>(out var wizard))
+        {
+            WardUntil = Time.time + 2f;
+            Current = maxHealth;
+            isDying = false;
+            wizard.Respawn();
+            return;
+        }
 
         if (disableCollidersOnDeath)
         {

@@ -46,12 +46,35 @@ public class ChampionAnimator : MonoBehaviour
 
     string currentState;
     float attackHold;
+    [System.Serializable]
+    sealed class Gestures
+    {
+        public string[] bones;
+        public int[] lengths;
+        public Quaternion[] frames;
+    }
+    Gestures gestures;
+    Transform[] joints;
+    Quaternion[] basePose;
+    bool applied;
+    public bool HasGestures => gestures != null;
+    float gestureStart;
+    int offset, frameCount;
 
     void Awake()
     {
         agent = GetComponent<NavMeshAgent>();
         animator = GetComponentInChildren<Animator>();
         combat = GetComponent<ChampionCombat>();
+        if (!animator) return;
+        var data = Resources.Load<TextAsset>("Village/Gestures");
+        if (!data) return;
+        gestures = JsonUtility.FromJson<Gestures>(data.text);
+        var rig = animator.GetComponentsInChildren<Transform>(true);
+        joints = System.Array.ConvertAll(gestures.bones, name =>
+            System.Array.Find(rig, bone => bone.name == name));
+        if (System.Array.Exists(joints, bone => !bone)) gestures = null;
+        basePose = new Quaternion[joints.Length];
     }
 
     void OnEnable()
@@ -67,6 +90,11 @@ public class ChampionAnimator : MonoBehaviour
     void Update()
     {
         if (animator == null) return;
+        if (applied)
+        {
+            for (int j = 0; j < joints.Length; j++) joints[j].localRotation = basePose[j];
+            applied = false;
+        }
 
         bool moving = agent.velocity.sqrMagnitude > moveThreshold * moveThreshold;
 
@@ -88,6 +116,7 @@ public class ChampionAnimator : MonoBehaviour
             else if (attackHold > 0f) return;
         }
 
+        if (moving && ordered) frameCount = 0;
         Play(moving ? walkState : idleState);
 
         if (moving && matchSpeedToVelocity)
@@ -103,11 +132,43 @@ public class ChampionAnimator : MonoBehaviour
 
     void OnAttackFired()
     {
+        frameCount = 0;
         if (string.IsNullOrEmpty(attackState) || animator == null) return;
 
         attackHold = attackDuration;
         animator.speed = 1f;
         Play(attackState, force: true);
+    }
+
+    public void Gesture(int slot)
+    {
+        if (gestures == null) { OnAttackFired(); return; }
+        attackHold = 0;
+        gestureStart = Time.time;
+        offset = 0;
+        for (int i = 0; i < slot; ++i) offset += gestures.lengths[i];
+        frameCount = gestures.lengths[slot];
+        Play(idleState);
+    }
+
+    // The animator supplies the base pose. Apply the Blender rotations from parent
+    // to child in the wizard's frame, so the staff stays in its hand socket.
+    void LateUpdate()
+    {
+        if (frameCount == 0) return;
+        float sample = (Time.time - gestureStart) * 30;
+        int frame = Mathf.FloorToInt(sample);
+        if (frame >= frameCount - 1) { frameCount = 0; return; }
+        Quaternion facing = transform.rotation;
+        Quaternion inverse = Quaternion.Inverse(facing);
+        for (int j = 0; j < joints.Length; ++j)
+        {
+            int a = (offset + frame) * joints.Length + j;
+            var delta = Quaternion.Slerp(gestures.frames[a], gestures.frames[a+joints.Length], sample-frame);
+            basePose[j] = joints[j].localRotation;
+            joints[j].rotation = facing * delta * inverse * joints[j].rotation;
+        }
+        applied = true;
     }
 
     void Play(string state, bool force = false)
@@ -116,6 +177,6 @@ public class ChampionAnimator : MonoBehaviour
         if (!force && currentState == state) return;
 
         currentState = state;
-        animator.CrossFade(state, crossFade, 0);
+        animator.CrossFade(state, crossFade, 0, 0f);
     }
 }

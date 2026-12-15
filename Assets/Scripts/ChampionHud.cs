@@ -1,230 +1,149 @@
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.InputSystem;
 
-/// <summary>
-/// Bottom-centre champion HUD: portrait plate, health bar, mana bar, stat block.
-///
-/// Put this on GameManager alongside CursorLock / ClickIndicator / CursorManager.
-/// Builds its whole hierarchy at runtime from null-sprite Images, so there is no
-/// prefab to wire and nothing to lose if the scene is overwritten.
-///
-/// Health and the stat block read live values. Mana and level are placeholders -
-/// no resource or XP system exists yet - and are labelled as such in the Inspector.
-///
-/// Deliberately has no GraphicRaycaster: the HUD is display-only, so it needs no
-/// EventSystem in the scene. Adding clickable items later means adding both.
-/// </summary>
 public class ChampionHud : MonoBehaviour
 {
-    [Header("Bindings (auto-found if left empty)")]
     [SerializeField] Health champion;
-    [Tooltip("Tag used to find the champion when the field above is empty.")]
     [SerializeField] string playerTag = "Player";
 
-    [Header("Placeholders - no systems behind these yet")]
-    [SerializeField] float maxMana = 400f;
-    [SerializeField] int level = 1;
-    [SerializeField] string championName = "CHAMPION";
+    WizardKit kit;
+    RectTransform health, xp, tip;
+    TextMeshProUGUI rank, life, progress, hint;
+    readonly RectTransform[] slots = new RectTransform[5];
+    readonly RectTransform[] shade = new RectTransform[4];
+    readonly TextMeshProUGUI[] timers = new TextMeshProUGUI[4];
+    static readonly string[] Tips = {
+        "Q   /   Lance     Pierce enemies toward the cursor for {0:0} damage.   3s",
+        "W   /   Ward     Heal 25% and halve incoming damage for 3s.   12s",
+        "E   /   Nova     Hit nearby enemies for {0:0} damage.   7s",
+        "R   /   Meteor     Strike near the cursor after 0.8s for {0:0} damage.   24s",
+        "Passive   /   Kindling     Attacks and spells ignite for 3s. Spells deal +25% to burning foes."
+    };
 
-    [Header("Layout")]
-    [SerializeField] Vector2 panelSize = new Vector2(660f, 120f);
-    [SerializeField] float bottomMargin = 14f;
+    public void Rebind()
+    {
+        var player = GameObject.FindGameObjectWithTag(playerTag);
+        champion = player ? player.GetComponent<Health>() : null;
+        kit = player ? player.GetComponent<WizardKit>() : null;
+    }
 
-    ChampionCombat combat;
+    static RectTransform Panel(Transform parent, string name, float x, float y, float w, float h, Color color)
+    {
+        var panel = Rect(name, parent, Vector2.zero, Vector2.zero, new Vector2(x,y), new Vector2(w,h));
+        AddImage(panel,color);
+        return panel;
+    }
 
-    RectTransform hpFill;
-    RectTransform manaFill;
-    TextMeshProUGUI hpLabel;
-    TextMeshProUGUI manaLabel;
-    TextMeshProUGUI nameLabel;
-    TextMeshProUGUI adValue;
-    TextMeshProUGUI asValue;
-    TextMeshProUGUI rangeValue;
-
-    float hpFillWidth;
-    float manaFillWidth;
+    static TextMeshProUGUI Label(Transform parent, string value, float x, float y, float w, float size, Color color)
+    {
+        var rect = Rect("Caption", parent, Vector2.zero, Vector2.zero, new Vector2(x,y), new Vector2(w,24));
+        return Text("Text", rect, value, size, color, TextAlignmentOptions.Center);
+    }
 
     void Start()
     {
-        // Found by tag, not by ChampionCombat - a champion with no attack
-        // script still owns the HUD. combat may stay null, in which case the
-        // stat block just shows dashes.
-        if (champion == null) Bind();
-        else combat = champion.GetComponent<ChampionCombat>();
-
-        Build();
-        Refresh();
-    }
-
-    /// <summary>
-    /// Re-point the HUD at whoever currently holds the Player tag.
-    /// ChampionSelector calls this after handing control to another champion.
-    /// </summary>
-    public void Rebind()
-    {
-        Bind();
-        Refresh();
-    }
-
-    void Bind()
-    {
-        var go = GameObject.FindGameObjectWithTag(playerTag);
-        champion = go != null ? go.GetComponent<Health>() : null;
-        combat = champion != null ? champion.GetComponent<ChampionCombat>() : null;
-    }
-
-    void Update() => Refresh();
-
-    // ---------- construction ----------
-
-    void Build()
-    {
-        var canvasGo = new GameObject("ChampionHUD",
-            typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
-
-        var canvas = canvasGo.GetComponent<Canvas>();
+        Rebind();
+        var root = new GameObject("Wizard HUD", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+        var canvas = root.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
         canvas.sortingOrder = 100;
-
-        var scaler = canvasGo.GetComponent<CanvasScaler>();
+        var scaler = root.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 0.5f;   // split the difference on odd aspect ratios
-
-        // gold frame with a dark plate inside it - the whole League look in two rects
-        RectTransform frame = Rect("Panel", canvasGo.transform,
-            new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-            new Vector2(0f, bottomMargin), panelSize);
+        scaler.referenceResolution = new Vector2(1920,1080);
+        scaler.matchWidthOrHeight = .5f;
+        var bottom = new Vector2(.5f,0);
+        var frame = Rect("Frame", root.transform, bottom, bottom, new Vector2(0,12), new Vector2(764,106));
         AddImage(frame, HudStyle.Gold);
-
-        RectTransform plate = Stretched("Plate", frame, 2f);
+        var plate = Stretched("Plate", frame, 2);
         AddImage(plate, HudStyle.PanelDark);
-
-        BuildPortrait(plate);
-        BuildBars(plate);
-        BuildStats(plate);
-    }
-
-    void BuildPortrait(RectTransform plate)
-    {
-        RectTransform frame = Rect("Portrait", plate,
-            new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-            new Vector2(14f, 0f), new Vector2(92f, 92f));
-        AddImage(frame, HudStyle.Gold);
-
-        RectTransform inner = Stretched("Inner", frame, 2f);
-        AddImage(inner, HudStyle.PanelSlate);
-
-        // stand-in until there is portrait art
-        Text("Placeholder", inner, championName.Length > 0 ? championName.Substring(0, 1) : "?",
-             40f, HudStyle.GoldDim, TextAlignmentOptions.Center);
-
-        // level badge, pinned to the frame's bottom-left corner like LoL
-        RectTransform badge = Rect("LevelBadge", frame,
-            Vector2.zero, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(30f, 30f));
-        AddImage(badge, HudStyle.Gold);
-
-        RectTransform badgeInner = Stretched("Inner", badge, 2f);
-        AddImage(badgeInner, HudStyle.PanelDark);
-
-        Text("Level", badgeInner, level.ToString(), 15f, HudStyle.TextCream, TextAlignmentOptions.Center);
-    }
-
-    void BuildBars(RectTransform plate)
-    {
-        const float barX = 122f;
-        const float barW = 330f;
-
-        RectTransform nameRow = Rect("Name", plate,
-            new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
-            new Vector2(barX, 40f), new Vector2(barW, 18f));
-        nameLabel = Text("Value", nameRow, championName, 14f, HudStyle.TextMuted, TextAlignmentOptions.Left);
-
-        hpFill = BuildBar(plate, new Vector2(barX, 14f), new Vector2(barW, 26f),
-                          HudStyle.HealthAlly, out hpLabel, out hpFillWidth);
-
-        manaFill = BuildBar(plate, new Vector2(barX, -16f), new Vector2(barW, 18f),
-                            HudStyle.Mana, out manaLabel, out manaFillWidth);
-    }
-
-    /// <summary>Gold frame -> dark trough -> left-anchored fill -> centred label.</summary>
-    RectTransform BuildBar(RectTransform plate, Vector2 pos, Vector2 size, Color fillColor,
-                           out TextMeshProUGUI label, out float fillWidth)
-    {
-        const float inset = 1.5f;
-
-        RectTransform frame = Rect("Bar", plate,
-            new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), pos, size);
-        AddImage(frame, HudStyle.GoldDim);
-
-        RectTransform trough = Stretched("Trough", frame, inset);
-        AddImage(trough, HudStyle.BarTrough);
-
-        fillWidth = size.x - inset * 2f;
-
-        RectTransform fill = Rect("Fill", trough,
-            new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero,
-            new Vector2(fillWidth, size.y - inset * 2f));
-        AddImage(fill, fillColor);
-
-        label = Text("Label", trough, "", 12f, HudStyle.TextCream, TextAlignmentOptions.Center);
-
-        return fill;
-    }
-
-    void BuildStats(RectTransform plate)
-    {
-        adValue    = StatRow(plate,  26f, "Attack Damage");
-        asValue    = StatRow(plate,   0f, "Attack Speed");
-        rangeValue = StatRow(plate, -26f, "Range");
-    }
-
-    TextMeshProUGUI StatRow(RectTransform plate, float y, string name)
-    {
-        RectTransform row = Rect("Stat", plate,
-            new Vector2(1f, 0.5f), new Vector2(1f, 0.5f),
-            new Vector2(-14f, y), new Vector2(170f, 22f));
-
-        Text("Label", row, name, 12f, HudStyle.TextMuted, TextAlignmentOptions.Left);
-        return Text("Value", row, "-", 13f, HudStyle.TextCream, TextAlignmentOptions.Right);
-    }
-
-    // ---------- live values ----------
-
-    void Refresh()
-    {
-        // the plate names whoever is being driven right now - with more than
-        // one champion in the scene this is how you tell them apart at a glance
-        if (nameLabel != null)
-            nameLabel.text = champion != null ? champion.gameObject.name.ToUpperInvariant() : championName;
-
-        if (champion != null)
+        rank = Label(plate, "", 12, 69, 276, 17, HudStyle.Gold);
+        health = Panel(plate,"Life",16,41,268,24,new Color(.09f,.52f,.35f));
+        life = Label(plate,"",16,41,268,16,Color.white);
+        xp = Panel(plate,"Progress",16,10,268,23,new Color(.21f,.33f,.64f));
+        progress = Label(plate,"",16,10,268,15,HudStyle.TextCream);
+        for (int i=0; i<5; i++)
         {
-            float pct = champion.Max <= 0f ? 0f : Mathf.Clamp01(champion.Current / champion.Max);
-            if (hpFill != null) hpFill.sizeDelta = new Vector2(hpFillWidth * pct, hpFill.sizeDelta.y);
-            if (hpLabel != null)
-                hpLabel.text = $"{Mathf.CeilToInt(champion.Current)} / {Mathf.CeilToInt(champion.Max)}";
+            Color c = WizardKit.Colors[i];
+            var slot = slots[i] = Panel(plate,WizardKit.Names[i],300+i*91,9,83,84,HudStyle.PanelSlate);
+            Panel(slot,"Accent",0,82,83,2,c);
+            Glyph(slot, i, c);
+            Label(slot,WizardKit.Names[i],0,1,83,16,HudStyle.TextCream);
+            if (i < 4)
+            {
+                shade[i] = Panel(slot,"Cooldown",0,0,83,82,new Color(0,.02f,.04f,.82f));
+                timers[i] = Label(slot,"",0,31,83,25,Color.white);
+            }
+            Label(slot,i==4 ? "P" : "QWER"[i].ToString(),2,57,19,15,c);
         }
-        else if (hpLabel != null)
+        tip = Panel(frame,"Hint",0,112,764,36,HudStyle.PanelDark);
+        hint = Text("Tip",tip,"",16,HudStyle.TextCream,TextAlignmentOptions.Center);
+        tip.gameObject.SetActive(false);
+    }
+
+    static void Glyph(Transform slot, int i, Color c)
+    {
+        void Line(float x, float y, float a, float b, float width=3)
         {
-            // champion died - Health destroys the GameObject, so drain the bar
-            if (hpFill != null) hpFill.sizeDelta = new Vector2(0f, hpFill.sizeDelta.y);
-            hpLabel.text = "0 / 0";
+            Vector2 d = new Vector2(a-x,b-y);
+            var stroke = Rect("Rune",slot,Vector2.zero,Vector2.one*.5f,
+                new Vector2(44+(x+a)/2,51+(y+b)/2), new Vector2(d.magnitude,width));
+            stroke.localRotation = Quaternion.Euler(0,0,Mathf.Atan2(d.y,d.x)*Mathf.Rad2Deg);
+            AddImage(stroke,c);
         }
-
-        // placeholder: pinned full until a resource system exists
-        if (manaFill != null) manaFill.sizeDelta = new Vector2(manaFillWidth, manaFill.sizeDelta.y);
-        if (manaLabel != null) manaLabel.text = $"{Mathf.CeilToInt(maxMana)} / {Mathf.CeilToInt(maxMana)}";
-
-        if (combat != null)
+        void Diamond(float r, float x=0, float y=0)
         {
-            if (adValue != null) adValue.text = combat.Damage.ToString("0");
-            if (asValue != null) asValue.text = combat.AttacksPerSecond.ToString("0.00");
-            if (rangeValue != null) rangeValue.text = combat.AttackRange.ToString("0.#");
+            Line(x-r,y,x,y+r); Line(x,y+r,x+r,y);
+            Line(x+r,y,x,y-r); Line(x,y-r,x-r,y);
+        }
+        switch(i)
+        {
+            case 0:
+                Line(-15,-15,16,16,4); Line(0,11,16,16); Line(16,16,11,0);
+                Line(-11,-1,-3,7,2); Line(1,-11,9,-3,2); break;
+            case 1:
+                Line(-14,10,0,16); Line(0,16,14,10); Line(-14,10,-11,-7);
+                Line(14,10,11,-7); Line(-11,-7,0,-17); Line(0,-17,11,-7);
+                Line(0,-5,0,7); Line(-6,1,6,1); break;
+            case 2:
+                Diamond(11); Line(0,-19,0,19); Line(-19,0,19,0);
+                for (int x=-1;x<=1;x+=2)
+                    for (int y=-1;y<=1;y+=2) Line(x*9,y*9,x*13,y*13,2);
+                break;
+            case 3:
+                Diamond(10,-6,-6); Line(-16,-6,0,15); Line(-6,-16,15,0);
+                Line(2,2,17,17,4); break;
+            case 4:
+                Diamond(6,0,-8); Line(-11,-9,-14,3); Line(-14,3,-9,0);
+                Line(-9,0,0,18); Line(0,18,7,1); Line(7,1,13,7);
+                Line(13,7,11,-9); break;
         }
     }
 
+    void Update()
+    {
+        if (!champion) return;
+        health.sizeDelta = new Vector2(268 * champion.Current / champion.Max,24);
+        life.SetText("{0} / {1} HP",Mathf.Ceil(champion.Current),champion.Max);
+        if (!kit) return;
+        rank.SetText("WIZARD     /     LEVEL {0}",kit.Level);
+        xp.sizeDelta = new Vector2(268f * kit.Xp / kit.Needed,23);
+        progress.SetText("{0} / {1} XP",(float)kit.Xp,kit.Needed);
+        int hovered = -1;
+        for (int i=0; i<slots.Length; i++)
+        {
+            if (Mouse.current != null && RectTransformUtility.RectangleContainsScreenPoint(slots[i],Mouse.current.position.ReadValue()))
+                hovered = i;
+            if (i == 4) continue;
+            shade[i].sizeDelta = new Vector2(83,82 * kit.CooldownFraction(i));
+            if (kit.Remaining(i)>0) timers[i].SetText("{0}",Mathf.Ceil(kit.Remaining(i)));
+            else timers[i].text = "";
+        }
+        tip.gameObject.SetActive(!WizardKit.InputBlocked && (hovered >= 0 || kit.Notice.Length > 0));
+        if (hovered < 0) hint.text = kit.Notice;
+        else hint.SetText(Tips[hovered], kit.SpellDamage(hovered));
+    }
     // ---------- tiny UI builders ----------
 
     static RectTransform Rect(string name, Transform parent, Vector2 anchor, Vector2 pivot,

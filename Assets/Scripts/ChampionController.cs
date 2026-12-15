@@ -19,6 +19,7 @@ public class ChampionController : MonoBehaviour
     NavMeshAgent agent;
     ChampionCombat combat;
     bool attackOrderActive;
+    public BriarVillage Village { get; set; }
 
     void Awake()
     {
@@ -34,6 +35,8 @@ public class ChampionController : MonoBehaviour
 
         bool pressed = Mouse.current.rightButton.wasPressedThisFrame;
         bool held = holdToRepath && Mouse.current.rightButton.isPressed;
+        if (Village && Mouse.current.leftButton.wasPressedThisFrame && !combat.IsArmed &&
+            !combat.UsedArmedClick) pressed = true;
 
         if (!pressed && !held) return;
 
@@ -41,6 +44,17 @@ public class ChampionController : MonoBehaviour
         {
             // a fresh click always re-decides between attack and move
             attackOrderActive = false;
+            if (Village)
+            {
+                if (WizardKit.InputBlocked) { Village.Leave(); attackOrderActive = true; return; }
+                Vector2 cursor = Mouse.current.position.ReadValue();
+                float scale = Mathf.Sqrt(Screen.width * (float)Screen.height / (1920 * 1080));
+                if (cursor.y < 124 * scale && Mathf.Abs(cursor.x - Screen.width * .5f) < 385 * scale)
+                { attackOrderActive = true; return; }
+                if (Village.Interact(cam.ScreenPointToRay(cursor)))
+                { attackOrderActive = true; return; }
+                VillageAudio.Play("click",transform.position);
+            }
 
             if (TryIssueAttackOrder())
             {
@@ -93,7 +107,7 @@ public class ChampionController : MonoBehaviour
     public bool TryGetGroundPoint(Vector2 screenPos, out Vector3 point)
     {
         // reuse the indicator's raycast if we have one, so both agree on the ground
-        if (indicator) return indicator.TryGetGroundPoint(screenPos, out point);
+        if (!Village && indicator) return indicator.TryGetGroundPoint(screenPos, out point);
 
         point = Vector3.zero;
         if (!cam) return false;
